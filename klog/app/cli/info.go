@@ -10,6 +10,7 @@ type Info struct {
 	License   bool `name:"license" help:"Print license / copyright information."`
 	About     bool `name:"about" help:"Print meta information about klog."`
 	Filtering bool `name:"filtering" help:"Print documentation for using filter expressions."`
+	Plugins   bool `name:"plugins" help:"Print documentation for setting up and using plugins."`
 }
 
 func (opt *Info) Run(ctx app.Context) app.Error {
@@ -76,6 +77,40 @@ Operands:
         Entries of that type, where xxx can be either:
         range, open-range, duration, duration-positive, duration-negative
         Example: type:duration
+`, nil
+		} else if opt.Plugins {
+			return `Plugins allow you to extend klog with custom commands. A plugin is an executable file (e.g., a shell script or a compiled program) whose file name starts with '` + app.PLUGIN_PREFIX + `'. For example, a plugin named '` + app.PLUGIN_PREFIX + `hello' can be invoked as 'klog hello'.
+
+Setup:
+    klog looks for plugins in the following locations, in this order:
+      1. The '` + app.PLUGINS_FOLDER_NAME + `' folder inside the klog config folder. (Run 'klog config --location' to print the path of the config folder.)
+      2. All folders in your PATH environment variable. (Relative paths in PATH are ignored.)
+    If multiple plugins with the same name exist, the first one found takes precedence.
+    The plugin file must be executable. On Windows, it must have an executable file extension, such as .exe, .bat or .cmd (see the PATHEXT environment variable).
+    The plugin name (i.e., the file name without the '` + app.PLUGIN_PREFIX + `' prefix) may only contain lowercase letters, digits, - and _.
+    Plugins cannot override built-in commands: if a plugin has the same name as a built-in command or one of its aliases, it is ignored.
+    Run 'klog --help' to see all available plugins.
+
+Usage:
+    All arguments that follow the plugin name are passed to the plugin as is, including flags such as --help. For example:
+        klog hello --name=Alice
+    The plugin receives its input and output streams from klog, so it can read from stdin and print to stdout and stderr directly. When the plugin exits, klog exits with the same exit code.
+
+Environment variables:
+    klog provides the following environment variables to the plugin:
+    KLOG_BIN
+        The path of the klog executable. Use this to invoke klog from within the plugin.
+    KLOG_CONFIG_HOME
+        The path of the klog config folder. This ensures that klog invocations from within the plugin use the same configuration.
+    KLOG_VERSION
+        The version of klog.
+
+Example:
+    Create a file named '` + app.PLUGIN_PREFIX + `today-total' with the following contents, put it in the plugins folder, and make it executable (e.g., via 'chmod +x ` + app.PLUGIN_PREFIX + `today-total'):
+        #!/bin/sh
+        "$KLOG_BIN" total --today "$@"
+    You can then run it via:
+        klog today-total mytimes.klg
 `, nil
 		}
 
