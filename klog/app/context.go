@@ -7,9 +7,11 @@ package app
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	gotime "time"
 
 	"github.com/jotaen/klog/klog"
@@ -64,6 +66,11 @@ type Context interface {
 
 	// Execute attempts to run a command on the system.
 	Execute(shellcmd.Command) Error
+
+	// ExecutePlugin runs a plugin executable with the given arguments. The plugin
+	// is connected to stdin, stdout and stderr. If the plugin exits with a non-zero
+	// code, the returned error is a PluginExitError.
+	ExecutePlugin(Plugin, []string) Error
 
 	// Editors returns commands to launch a text editor on the system.
 	// - The string is a user-specified command, if specified.
@@ -327,6 +334,51 @@ func (ctx *context) Execute(cmd shellcmd.Command) Error {
 		"The command exited with non-zero status",
 		err,
 	)
+}
+
+func (ctx *context) ExecutePlugin(plugin Plugin, args []string) Error {
+	c := exec.Command(plugin.Path, args...)
+	c.Stdin = os.Stdin
+	c.Stdout = os.Stdout
+	c.Stderr = os.Stderr
+	c.Env = append(os.Environ(), ctx.pluginEnv()...)
+
+	// On Ctrl-C, the terminal sends the interrupt signal to both klog and the
+	// plugin. klog ignores it while the plugin runs, so that the plugin can handle
+	// it as it sees fit, and klog can still forward the plugin’s exit code.
+	// (Using `Notify` instead of `Ignore` matters: ignored signals would be
+	// inherited by the plugin process.)
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
+
+	err := c.Run()
+	if err == nil {
+		return nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return NewPluginExitError(exitErr.ExitCode())
+	}
+	return NewError(
+		"Failed to run plugin",
+		"Plugin: "+plugin.Path,
+		err,
+	)
+}
+
+// pluginEnv returns environment variables that are passed to plugins.
+func (ctx *context) pluginEnv() []string {
+	env := []string{
+		// Point to the resolved config folder, so that klog invocations from within
+		// the plugin behave the same as the parent invocation.
+		"KLOG_CONFIG_HOME=" + ctx.klogFolder.Path(),
+		"KLOG_VERSION=" + ctx.meta.BuildInfo.Version,
+	}
+	if bin, err := os.Executable(); err == nil {
+		env = append(env, "KLOG_BIN="+bin)
+	}
+	return env
 }
 
 func (ctx *context) Editors() (string, []shellcmd.Command) {

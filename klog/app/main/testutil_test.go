@@ -1,8 +1,10 @@
 package klog
 
 import (
+	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,6 +15,9 @@ import (
 
 type Env struct {
 	files map[string]string
+
+	// plugins are written as executables into the plugins folder.
+	plugins map[string]string
 }
 
 type invocation struct {
@@ -31,6 +36,16 @@ func (e *Env) execute(t *testing.T, is ...invocation) {
 	for name, contents := range e.files {
 		err := os.WriteFile(name, []byte(contents), 0644)
 		assertNil(err)
+	}
+
+	// Write out all plugins from `Env`.
+	if len(e.plugins) > 0 {
+		pluginsDir := filepath.Join(tmpDir, app.PLUGINS_FOLDER_NAME)
+		assertNil(os.Mkdir(pluginsDir, 0755))
+		for name, contents := range e.plugins {
+			err := os.WriteFile(filepath.Join(pluginsDir, name), []byte(contents), 0755)
+			assertNil(err)
+		}
 	}
 
 	// Capture “old” stdout, so that we can restore later.
@@ -56,7 +71,8 @@ func (e *Env) execute(t *testing.T, is ...invocation) {
 
 		t.Run(strings.Join(invoke.args, "__"), func(t *testing.T) {
 			out := func() string {
-				if runErr != nil {
+				var pluginExit app.PluginExitError
+				if runErr != nil && !errors.As(runErr, &pluginExit) {
 					require.NotEqual(t, 0, code, "App returned error, but exit code was 0")
 					return runErr.Error()
 				}

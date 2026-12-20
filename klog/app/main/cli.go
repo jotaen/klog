@@ -5,6 +5,7 @@ package klog
 
 import (
 	"errors"
+	"os"
 	"reflect"
 
 	"github.com/alecthomas/kong"
@@ -20,8 +21,13 @@ import (
 )
 
 func Run(homeDir app.File, meta app.Meta, config app.Config, args []string) (int, error) {
+	plugins := app.DiscoverPlugins(
+		app.PluginSearchDirs(homeDir, os.Getenv("PATH")),
+		cli.BuiltinCommandNames(),
+	)
 	kongApp, nErr := kong.New(
 		&cli.Cli{},
+		pluginCommands(plugins),
 		kong.Name("klog"),
 		kong.Description((&cli.Default{}).Help()),
 		func() kong.Option {
@@ -98,6 +104,13 @@ func Run(homeDir app.File, meta app.Meta, config app.Config, args []string) (int
 		return 0, nil
 	}
 
+	// A failing plugin has already reported its error itself, so the error is
+	// returned as is, for the caller to only forward the exit code.
+	var pluginExit app.PluginExitError
+	if errors.As(rErr, &pluginExit) {
+		return pluginExit.ExitCode(), pluginExit
+	}
+
 	appError := app.NewError("", "", nil)
 	if errors.As(rErr, &appError) {
 		parserErrors := app.NewParserErrors(nil)
@@ -113,4 +126,29 @@ func Run(homeDir app.File, meta app.Meta, config app.Config, args []string) (int
 
 	// This is just a fallback, which is not expected to occur in practice.
 	return app.GENERAL_ERROR.ToInt(), errors.New("Error: " + rErr.Error())
+}
+
+// pluginCommands registers a command for each plugin.
+func pluginCommands(plugins []app.Plugin) kong.Option {
+	return kong.OptionFunc(func(k *kong.Kong) error {
+		names := map[string]bool{}
+		for _, p := range plugins {
+			names[p.Name] = true
+			opt := kong.DynamicCommand(p.Name, cli.PluginHelp(p), "Plugins", cli.NewPlugin(p))
+			if err := opt.Apply(k); err != nil {
+				return err
+			}
+		}
+		// Make kong pass all arguments that follow the plugin name through to the
+		// plugin, unparsed. That’s equivalent to the `passthrough` tag on a command,
+		// which kong doesn’t accept for dynamic commands, though.
+		return kong.PostBuild(func(k *kong.Kong) error {
+			for _, node := range k.Model.Children {
+				if names[node.Name] {
+					node.Passthrough = true
+				}
+			}
+			return nil
+		}).Apply(k)
+	})
 }

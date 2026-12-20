@@ -2,6 +2,7 @@ package main
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -72,6 +73,11 @@ func main() {
 		os.Args[1:],
 	)
 	if err != nil {
+		var pluginExit app.PluginExitError
+		if errors.As(err, &pluginExit) {
+			// The plugin has already reported its error itself.
+			os.Exit(pluginExit.ExitCode())
+		}
 		fail(err, code)
 	}
 }

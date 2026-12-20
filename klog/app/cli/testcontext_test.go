@@ -175,6 +175,10 @@ func (ctx *TestingContext) Execute(cmd shellcmd.Command) app.Error {
 	return ctx.execute(cmd)
 }
 
+func (ctx *TestingContext) ExecutePlugin(_ app.Plugin, _ []string) app.Error {
+	return nil
+}
+
 func (ctx *TestingContext) Editors() (string, []shellcmd.Command) {
 	return ctx.editorExplicit, ctx.editorsAuto
 }
